@@ -46,10 +46,10 @@ nav button.on{color:var(--accent);font-weight:700}
 #frameBox.multi{inset:6%}
 #frameBox.hit{border-color:#3ee08f}#frameBox.dup{border-color:#ffcc33}
 #ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#banners{position:absolute;top:10px;left:10px;right:10px;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none}
-.bn{background:rgba(20,120,80,.92);color:#fff;font-weight:800;font-size:20px;padding:8px 16px;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.3);transition:opacity .3s,transform .3s}
+#banners{position:absolute;top:6px;left:8px;right:8px;display:flex;flex-direction:column;gap:3px;align-items:center;pointer-events:none}
+.bn{background:rgba(20,120,80,.88);color:#fff;font-weight:800;font-size:14px;padding:3px 10px;border-radius:9px;box-shadow:0 2px 8px rgba(0,0,0,.3);transition:opacity .3s,transform .3s}
 .bn.dup{background:rgba(160,120,20,.92)}.bn.bad{background:rgba(170,50,40,.92)}
-.bn small{font-size:13px;font-weight:600;margin-left:8px}
+.bn small{font-size:11px;font-weight:600;margin-left:8px}
 .bn.out{opacity:0;transform:translateY(-6px)}
 #camMsg{position:absolute;left:0;right:0;bottom:0;padding:10px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.7));text-align:center;font-size:14px}
 #startBtn{position:absolute;inset:0;margin:auto;width:70%;height:64px;font-size:18px}
@@ -493,7 +493,7 @@ function drawMarks(all){const wr=$("#camWrap").getBoundingClientRect();const dpr
 /* 読んだ番号を、カメラの上にバナーで一瞬出す */
 function banner(text,sub,kind){const box=$("#banners");const d=document.createElement("div");d.className="bn"+(kind?" "+kind:"");
   d.textContent=text;if(sub){const sm=document.createElement("small");sm.textContent=sub;d.appendChild(sm);}
-  box.prepend(d);while(box.children.length>4)box.lastChild.remove();
+  box.prepend(d);while(box.children.length>3)box.lastChild.remove();
   setTimeout(()=>d.classList.add("out"),1300);setTimeout(()=>d.remove(),1700);}
 $("#multiMode").addEventListener("change",e=>{$("#frameBox").classList.toggle("multi",e.target.checked);seen.clear();S.multi=e.target.checked;save();});
 $("#multiMode").checked=S.multi!==false;$("#frameBox").classList.toggle("multi",$("#multiMode").checked);
