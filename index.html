@@ -97,7 +97,7 @@ nav button.on{color:var(--accent);font-weight:700}
 </head>
 <body>
 <header>
-  <label for="curItem">いまチェックする提出物</label>
+  <div style="display:flex;justify-content:space-between;align-items:center"><label for="curItem">いまチェックする提出物</label><button id="syncBadge" type="button" style="border:0;background:none;padding:2px 0;font-size:12px;color:var(--sub)"></button></div>
   <select id="curItem"></select>
 </header>
 
@@ -250,11 +250,26 @@ nav button.on{color:var(--accent);font-weight:700}
     <textarea id="roster" rows="6"></textarea>
     <div class="row" style="margin-top:8px"><button id="saveRoster" class="primary">名簿を保存</button></div>
   </div>
-  <div class="card">
-    <h2>スプレッドシートに自動で送る（任意）</h2>
-    <p class="muted">Apps ScriptのURLを入れると、読み取るたびにシートへ1行ずつ送るよ。空なら送らない。</p>
-    <input type="text" id="hookUrl" placeholder="https://script.google.com/macros/s/.../exec">
-    <div class="row" style="margin-top:8px"><button id="saveHook">保存</button><button id="testHook">テスト送信</button></div>
+  <div class="card" id="syncCard">
+    <h2>スプレッドシートに保存・引き継ぎ</h2>
+    <div id="syncOff">
+      <p class="muted">Googleスプレッドシートとつなぐと、記録が自動でシートにも保存される。機種変更しても、引き継ぎコードで元に戻せるよ。</p>
+      <label class="muted" for="syncUrl">はじめてつなぐ：Apps ScriptのURL</label>
+      <input type="text" id="syncUrl" placeholder="https://script.google.com/macros/s/.../exec">
+      <button class="primary" id="syncConnect" style="width:100%;margin-top:8px">つなぐ（このiPhoneの記録をシートに送る）</button>
+      <label class="muted" for="linkCode" style="display:block;margin-top:14px">機種変更・別の端末：引き継ぎコード</label>
+      <input type="text" id="linkCode" placeholder="QRCHK1:… を貼り付け（またはスキャン画面で引き継ぎQRを読む）">
+      <button id="syncLink" style="width:100%;margin-top:8px">引き継ぐ（シートの記録を読み込む）</button>
+    </div>
+    <div id="syncOn" hidden>
+      <p class="muted" id="syncInfo"></p>
+      <div class="row"><button class="primary" id="syncNow">いま同期する</button><button id="syncPull">シートから読み込み直す</button></div>
+      <h2 style="margin-top:14px">引き継ぎコード</h2>
+      <p class="muted">新しい端末のこのアプリで、スキャン画面からこのQRを読むか、下のコードを貼り付けると引き継げる。コードはスプレッドシートの「_設定」シートにも書いてあるよ。</p>
+      <div id="linkQr" style="width:180px;margin:8px auto;background:#fff;padding:6px;border-radius:8px"></div>
+      <div class="row"><input type="text" id="linkCodeShow" readonly><button id="copyCode" style="flex:0 0 auto">コピー</button></div>
+      <button class="danger" id="syncOffBtn" style="width:100%;margin-top:10px">この端末のつなぎを外す</button>
+    </div>
   </div>
   <div class="card">
     <h2>バックアップ</h2>
@@ -337,7 +352,8 @@ if(!S.seeded){let k=0;SEED.forEach(([g,names,mode,sc])=>names.forEach(n=>{if(!S.
   S.items.push({id:"s"+(k++).toString(36)+Date.now().toString(36),group:g,name:n,mode,scale:parseScale(sc)});}));
   S.items.forEach(i=>{if(!i.group)i.group="その他";});S.seeded=1;save();}
 function syncRoster(){window.__roster=new Set(S.roster);}
-function save(){syncRoster();try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast("保存できなかった（容量かプライベートモード）");}}
+function persist(){syncRoster();try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast("保存できなかった（容量かプライベートモード）");}}
+function save(){persist();if(typeof scheduleFlush==="function")scheduleFlush();}
 
 function parseScale(str){const out=[];String(str).trim().split(/[\s,、]+/).forEach(t=>{const m=t.match(/^(.+?)[=＝:](-?\d+(?:\.\d+)?)$/);if(m)out.push({label:m[1],pts:+m[2]});});return out;}
 function item(id){return S.items.find(i=>i.id===id);}
@@ -360,10 +376,67 @@ let ac;function beep(kind){try{ac=ac||new (window.AudioContext||window.webkitAud
 function record(sid,label,pts){const it=curItem();if(!it)return;
   const prev=recs(it.id)[sid]||null;
   recs(it.id)[sid]={g:label,p:pts,t:Date.now()};S.log.push({item:it.id,sid,prev});if(S.log.length>200)S.log.shift();
-  save();send(it,sid,label,pts);renderStats();}
-function send(it,sid,label,pts){if(!S.hook)return;
-  try{fetch(S.hook,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain"},
-    body:JSON.stringify({time:new Date().toISOString(),item:it.name,id:sid,grade:label,points:pts})});}catch(e){}}
+  save();renderStats();}
+
+/* ---------- スプレッドシート同期 ---------- */
+// しくみ：最後にシートと一致した状態（shadow）と今の記録をくらべて、差分だけ送る
+const SYNC={busy:false,state:"",pending:0,err:"",timer:null};
+const clone=o=>JSON.parse(JSON.stringify(o||{}));
+function cfgJSON(){return JSON.stringify({items:S.items,roster:S.roster});}
+function diffOps(){const ops=[],sh=S.shadow||{};const ids=new Set([...Object.keys(S.records),...Object.keys(sh)]);
+  for(const iid of ids){const a=S.records[iid]||{},b=sh[iid]||{};
+    for(const sid in a){const x=a[sid],y=b[sid];if(!y||y.g!==x.g||y.p!==x.p)ops.push({op:"set",i:iid,s:sid,g:x.g,p:x.p,t:x.t});}
+    for(const sid in b)if(!a[sid])ops.push({op:"del",i:iid,s:sid});}
+  if(cfgJSON()!==S.shadowCfg)ops.unshift({op:"cfg",cfg:cfgJSON()});return ops;}
+function linkCode(){return S.sync?"QRCHK1:"+S.sync.url+"#"+S.sync.key:"";}
+async function api(url,key,body){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(Object.assign({key},body)),redirect:"follow"});
+  let j;try{j=await r.json();}catch(e){throw new Error("シートからの返事が読めない（URLかデプロイの設定を確認）");}
+  if(!j.ok)throw new Error({badkey:"引き継ぎコードが違う",claimed:"このシートは別の端末でもうつながってる。引き継ぎコードを使ってね"}[j.error]||j.error||"エラー");return j;}
+function setSync(st){SYNC.state=st;const b=$("#syncBadge");if(!b)return;
+  const t={"":"",ok:"☁ シートに保存ずみ",sending:"☁ 送信中…",pending:"☁ 未送信 "+SYNC.pending+"件",offline:"☁ オフライン（あとで送る）",error:"⚠ 送れてない"}[st]||"";
+  b.textContent=S.sync?t:"⚠ この端末の中だけに保存中";b.style.color=st==="error"||!S.sync?"var(--warn)":"var(--sub)";}
+function scheduleFlush(ms){if(!S.sync)return;clearTimeout(SYNC.timer);SYNC.timer=setTimeout(flush,ms==null?1500:ms);}
+async function flush(){if(!S.sync){setSync("");return;}if(SYNC.busy){scheduleFlush(2000);return;}
+  const ops=diffOps();SYNC.pending=ops.length;if(!ops.length){setSync("ok");return;}
+  if(!navigator.onLine){setSync("offline");return;}
+  SYNC.busy=true;setSync("sending");const snapRec=clone(S.records),snapCfg=cfgJSON();
+  try{await api(S.sync.url,S.sync.key,{action:"ops",ops});S.shadow=snapRec;S.shadowCfg=snapCfg;persist();
+    SYNC.pending=diffOps().length;setSync(SYNC.pending?"pending":"ok");if(SYNC.pending)scheduleFlush(500);}
+  catch(e){SYNC.err=e.message;setSync("error");scheduleFlush(15000);}
+  SYNC.busy=false;renderSyncCard();}
+function applyPulled(j){const cfg=j.cfg?JSON.parse(j.cfg):null;
+  if(cfg&&cfg.items&&cfg.items.length){S.items=cfg.items;S.roster=cfg.roster&&cfg.roster.length?cfg.roster:S.roster;}
+  const rec={};(j.records||[]).forEach(([i,sid,g,pt,t])=>{(rec[i]||(rec[i]={}))[String(sid)]={g:String(g),p:+pt,t:+t};});
+  S.records=rec;S.shadow=clone(rec);S.shadowCfg=cfgJSON();S.seeded=1;S.log=[];if(!item(S.cur))S.cur=null;once.clear();persist();renderAll();}
+async function pull(){if(!S.sync)return;setSync("sending");
+  try{const j=await api(S.sync.url,S.sync.key,{action:"pull"});applyPulled(j);setSync("ok");}catch(e){SYNC.err=e.message;setSync("error");throw e;}}
+async function startupSync(){if(!S.sync){setSync("");return;}await flush();if(SYNC.state==="ok"){try{await pull();}catch(e){}}}
+function renderSyncCard(){const on=!!S.sync;$("#syncOff").hidden=on;$("#syncOn").hidden=!on;
+  if(on){$("#syncInfo").textContent={ok:"シートに保存ずみ。読み取るたびに自動で送ってるよ。",error:"送れてない："+SYNC.err,offline:"オフライン。つながったら自動で送るよ。",sending:"送信中…",pending:"未送信が"+SYNC.pending+"件ある。"}[SYNC.state]||"";
+    const c=linkCode();if($("#linkCodeShow").value!==c){$("#linkCodeShow").value=c;$("#linkQr").innerHTML=qrSvg(c);}}}
+$("#syncConnect").addEventListener("click",async()=>{const url=$("#syncUrl").value.trim();
+  if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(url))return toast("Apps ScriptのURL（https://script.google.com/…/exec）を入れてね");
+  const key=[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,"0")).join("");
+  const rows=[];for(const i in S.records)for(const sid in S.records[i]){const x=S.records[i][sid];rows.push([i,sid,x.g,x.p,x.t]);}
+  const btn=$("#syncConnect");btn.disabled=true;btn.textContent="つないでる…";
+  try{await api(url,key,{action:"init",cfg:cfgJSON(),records:rows,code:"QRCHK1:"+url+"#"+key});
+    S.sync={url,key};S.shadow=clone(S.records);S.shadowCfg=cfgJSON();persist();setSync("ok");renderSyncCard();toast("つながった！");}
+  catch(e){toast("つなげなかった："+e.message);}
+  btn.disabled=false;btn.textContent="つなぐ（このiPhoneの記録をシートに送る）";});
+async function linkWith(code){const m=String(code).trim().match(/^QRCHK1:(https:\/\/script\.google(?:usercontent)?\.com\/[^#\s]+)#([0-9a-f]{8,})$/);
+  if(!m)return toast("引き継ぎコードの形が違うよ");
+  if(!confirm("シートの記録を読み込んで、この端末の記録と置き換える？"))return;
+  try{const j=await api(m[1],m[2],{action:"pull"});S.sync={url:m[1],key:m[2]};applyPulled(j);setSync("ok");renderSyncCard();toast("引き継いだ！");}
+  catch(e){toast("引き継げなかった："+e.message);}}
+$("#syncLink").addEventListener("click",()=>linkWith($("#linkCode").value));
+$("#syncNow").addEventListener("click",async()=>{await flush();if(SYNC.state==="ok")toast("シートと同じになってるよ");else if(SYNC.state==="error")toast("送れなかった："+SYNC.err);});
+$("#syncPull").addEventListener("click",async()=>{await flush();if(SYNC.state!=="ok")return toast("先に未送信の分を送れなかった");
+  if(!confirm("シートの中身で、この端末の記録を置き換える？"))return;try{await pull();toast("読み込んだ");}catch(e){toast("読み込めなかった："+e.message);}});
+$("#copyCode").addEventListener("click",()=>copy(linkCode()));
+$("#syncOffBtn").addEventListener("click",()=>{if(!confirm("この端末のつなぎを外す？（シートの記録は消えないよ）"))return;S.sync=null;persist();setSync("");renderSyncCard();});
+$("#syncBadge").addEventListener("click",()=>{document.querySelector('nav button[data-tab=export]').click();setTimeout(()=>$("#syncCard").scrollIntoView({behavior:"smooth"}),50);});
+window.addEventListener("online",()=>scheduleFlush(500));
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)scheduleFlush(300);});
 
 /* ---------- header / items ---------- */
 function renderItemSelect(){const sel=$("#curItem");
@@ -516,6 +589,7 @@ $("#clearItem").addEventListener("click",()=>{const it=curItem();if(!it)return;
   if(confirm(`「${it.name}」の記録を全部消す？（元に戻せないよ）`)){S.records[it.id]={};S.log=S.log.filter(l=>l.item!==it.id);save();renderAll();toast("消した");}});
 function flash(cls){const f=$("#frameBox");f.classList.add(cls);setTimeout(()=>f.classList.remove(cls),250);}
 function onCode(raw){const now=Date.now();
+  if(raw.startsWith("QRCHK1:")){if(now-(seen.get(raw)||0)<5000){seen.set(raw,now);return;}seen.set(raw,now);stopCam();linkWith(raw);return;}
   if(now-(seen.get(raw)||0)<3000){seen.set(raw,now);return;}seen.set(raw,now);
   // 提出物入りQR：「提出物名|整理番号」
   const bar=raw.lastIndexOf("|");
@@ -540,7 +614,7 @@ $("#undoBtn").addEventListener("click",()=>{const l=S.log.pop();if(!l)return toa
 /* ---------- export ---------- */
 function renderExport(){const cg=(curItem()||{}).group;
   $("#expItems").innerHTML=S.items.length?groups().map(g=>`<details ${g===cg?"open":""}><summary style="padding:8px 0;font-weight:700;cursor:pointer">${esc(g)} <button type="button" data-all="${esc(g)}" style="padding:2px 10px;font-size:12px">全部選ぶ</button></summary>`+S.items.filter(i=>i.group===g).map(i=>`<label class="item" style="justify-content:flex-start"><input type="checkbox" value="${esc(i.id)}" ${i.id===S.cur?"checked":""} style="width:22px;height:22px;flex:0 0 auto"> ${esc(i.name)}</label>`).join("")+`</details>`).join(""):'<p class="muted">提出物がまだないよ。</p>';
-  $("#roster").value=S.roster.join("\n");$("#hookUrl").value=S.hook||"";}
+  $("#roster").value=S.roster.join("\n");renderSyncCard();}
 $("#expItems").addEventListener("click",e=>{const b=e.target.closest("button[data-all]");if(!b)return;e.preventDefault();
   const ids=S.items.filter(i=>i.group===b.dataset.all).map(i=>i.id);const boxes=[...$("#expItems").querySelectorAll("input")].filter(c=>ids.includes(c.value));
   const on=!boxes.every(c=>c.checked);boxes.forEach(c=>c.checked=on);});
@@ -569,12 +643,10 @@ $("#dlXlsx").addEventListener("click",()=>{if(!window.XLSX)return toast("Excel�
   const out=XLSX.write(wb,{bookType:"xlsx",type:"array"});
   download("提出物チェック_"+ymd+".xlsx",out,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");toast("Excelを作った");});
 $("#saveRoster").addEventListener("click",()=>{const a=$("#roster").value.split(/\s+/).map(s=>s.trim()).filter(Boolean);if(!a.length)return toast("空っぽやで");S.roster=[...new Set(a)];save();toast("名簿を保存した（"+S.roster.length+"人）");renderAll();});
-$("#saveHook").addEventListener("click",()=>{S.hook=$("#hookUrl").value.trim();save();toast(S.hook?"保存した":"送信オフにした");});
-$("#testHook").addEventListener("click",()=>{S.hook=$("#hookUrl").value.trim();save();if(!S.hook)return toast("URLを入れてね");send({name:"テスト送信"},"0000","-",0);toast("送った。シートを見てみて");});
 $("#backup").addEventListener("click",()=>{const d=new Date();download(`QR提出チェック_${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}${String(d.getDate()).padStart(2,"0")}.json`,JSON.stringify(S),"application/json");});
 $("#restoreBtn").addEventListener("click",()=>$("#restoreFile").click());
 $("#restoreFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!d.items||!d.roster)throw 0;
-  if(confirm("いまの記録をこのバックアップで置き換える？")){S=d;save();renderAll();toast("復元した");}}catch(_){toast("読めないファイルやった");}e.target.value="";});
+  if(confirm("いまの記録をこのバックアップで置き換える？")){const keep={sync:S.sync,shadow:S.shadow,shadowCfg:S.shadowCfg};S=Object.assign(d,keep);save();renderAll();toast("復元した");}}catch(_){toast("読めないファイルやった");}e.target.value="";});
 
 /* ---------- labels ---------- */
 let labelMode="each";const labelCls=new Set();let cutLines=true;
@@ -646,6 +718,8 @@ $("#nav").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)
 
 function renderAll(){renderItemSelect();renderStats();renderItemList();renderGrid();renderExport();renderLabelClasses();}
 syncRoster();renderAll();
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist();}catch(e){}
+setSync(SYNC.state);startupSync();setInterval(()=>{if(S.sync&&diffOps().length)scheduleFlush(0);},20000);
 })();
 </script>
 </body>
