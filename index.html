@@ -45,6 +45,12 @@ nav button.on{color:var(--accent);font-weight:700}
 #frameBox{position:absolute;inset:22% 14%;border:3px solid rgba(255,255,255,.75);border-radius:14px;pointer-events:none;transition:border-color .1s}
 #frameBox.multi{inset:6%}
 #frameBox.hit{border-color:#3ee08f}#frameBox.dup{border-color:#ffcc33}
+#ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#banners{position:absolute;top:10px;left:10px;right:10px;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none}
+.bn{background:rgba(20,120,80,.92);color:#fff;font-weight:800;font-size:20px;padding:8px 16px;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.3);transition:opacity .3s,transform .3s}
+.bn.dup{background:rgba(160,120,20,.92)}.bn.bad{background:rgba(170,50,40,.92)}
+.bn small{font-size:13px;font-weight:600;margin-left:8px}
+.bn.out{opacity:0;transform:translateY(-6px)}
 #camMsg{position:absolute;left:0;right:0;bottom:0;padding:10px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.7));text-align:center;font-size:14px}
 #startBtn{position:absolute;inset:0;margin:auto;width:70%;height:64px;font-size:18px}
 #last{font-size:40px;font-weight:800;text-align:center;letter-spacing:.04em;min-height:52px}
@@ -102,6 +108,8 @@ nav button.on{color:var(--accent);font-weight:700}
     <video id="cam" playsinline muted></video>
     <div id="frameBox"></div>
     <button id="startBtn" class="primary">カメラを起動</button>
+    <canvas id="ov"></canvas>
+    <div id="banners"></div>
     <div id="camMsg">QRを枠に入れてね</div>
   </div>
   <div class="card" style="margin-top:12px">
@@ -313,7 +321,8 @@ let S=load();
 if(!S.seeded){let k=0;SEED.forEach(([g,names,mode,sc])=>names.forEach(n=>{if(!S.items.some(i=>i.name===n))
   S.items.push({id:"s"+(k++).toString(36)+Date.now().toString(36),group:g,name:n,mode,scale:parseScale(sc)});}));
   S.items.forEach(i=>{if(!i.group)i.group="その他";});S.seeded=1;save();}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast("保存できなかった（容量かプライベートモード）");}}
+function syncRoster(){window.__roster=new Set(S.roster);}
+function save(){syncRoster();try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast("保存できなかった（容量かプライベートモード）");}}
 
 function parseScale(str){const out=[];String(str).trim().split(/[\s,、]+/).forEach(t=>{const m=t.match(/^(.+?)[=＝:](-?\d+(?:\.\d+)?)$/);if(m)out.push({label:m[1],pts:+m[2]});});return out;}
 function item(id){return S.items.find(i=>i.id===id);}
@@ -421,7 +430,7 @@ function openPad(sid,fromList){const it=curItem();const r=recs(it.id)[sid];
 $("#gpBtns").addEventListener("click",e=>{const b=e.target.closest("button");if(b&&padResolve)padResolve(/^\d+$/.test(b.dataset.i)?+b.dataset.i:b.dataset.i);});
 $("#gpCancel").addEventListener("click",()=>padResolve&&padResolve(null));
 
-function showLast(sid,sub){$("#last").textContent=sid;$("#lastSub").textContent=sub||"";}
+function showLast(sid,sub,kind){$("#last").textContent=sid;$("#lastSub").textContent=sub||"";if(stream&&sid&&sid!=="—")banner(sid,sub,kind);}
 
 /* ---------- scanner ---------- */
 const video=$("#cam");let stream=null,scanPaused=false,canvas=document.createElement("canvas"),ctx=canvas.getContext("2d",{willReadFrequently:true});
@@ -444,24 +453,48 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)stopCam();}
 const nextFrame=()=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r();}};requestAnimationFrame(f);setTimeout(f,60);});
 async function loop(){while(stream){await nextFrame();if(!stream)break;
     if(scanPaused||video.readyState<2)continue;
-    try{const codes=await decodeFrame();for(const c of codes){if(scanPaused)break;onCode(c);}}catch(e){}}}
+    try{const d=await decodeFrame();for(const c of d.pick){if(scanPaused)break;onCode(c);}drawMarks(d.all);}catch(e){}}
+  drawMarks([]);}
 function boxRect(){// 白い枠の範囲を、カメラ映像の座標に直す
   const vw=video.videoWidth,vh=video.videoHeight,wr=$("#camWrap").getBoundingClientRect(),br=$("#frameBox").getBoundingClientRect();
   const sc=Math.max(wr.width/vw,wr.height/vh),ox=(wr.width-vw*sc)/2,oy=(wr.height-vh*sc)/2;
   let x=(br.left-wr.left-ox)/sc,y=(br.top-wr.top-oy)/sc,w=br.width/sc,h=br.height/sc;
   x=Math.max(0,x);y=Math.max(0,y);w=Math.min(vw-x,w);h=Math.min(vh-y,h);return {x,y,w,h};}
-async function decodeFrame(){const vw=video.videoWidth,vh=video.videoHeight;if(!vw)return [];
-  const b=boxRect();if(b.w<10||b.h<10)return [];const multi=$("#multiMode").checked;
+let lastMap=null;
+async function decodeFrame(){const vw=video.videoWidth,vh=video.videoHeight;if(!vw)return {pick:[],all:[]};
+  const b=boxRect();if(b.w<10||b.h<10)return {pick:[],all:[]};const multi=$("#multiMode").checked;
   const sc=Math.min(1,(multi?960:640)/Math.max(b.w,b.h)),W=Math.round(b.w*sc),H=Math.round(b.h*sc);
-  canvas.width=W;canvas.height=H;ctx.drawImage(video,b.x,b.y,b.w,b.h,0,0,W,H);
+  canvas.width=W;canvas.height=H;ctx.drawImage(video,b.x,b.y,b.w,b.h,0,0,W,H);lastMap={b,sc};
   if(zxReady){
-    let res=(await zx.readBarcodes(ctx.getImageData(0,0,W,H),{formats:["QRCode"],tryHarder:true,tryRotate:true,tryInvert:false,tryDownscale:true,maxNumberOfSymbols:multi?12:4})).filter(r=>r.isValid&&r.text);
-    if(!multi&&res.length>1){// 1つずつモード：枠の真ん中に一番近いQRだけ
-      const cen=r=>{const p=r.position;const x=(p.topLeft.x+p.topRight.x+p.bottomLeft.x+p.bottomRight.x)/4,y=(p.topLeft.y+p.topRight.y+p.bottomLeft.y+p.bottomRight.y)/4;return (x-W/2)**2+(y-H/2)**2;};
-      res.sort((a,b)=>cen(a)-cen(b));res=[res[0]];}
-    return res.map(r=>r.text.trim());}
+    const res=(await zx.readBarcodes(ctx.getImageData(0,0,W,H),{formats:["QRCode"],tryHarder:true,tryRotate:true,tryInvert:false,tryDownscale:true,maxNumberOfSymbols:multi?12:4})).filter(r=>r.isValid&&r.text);
+    const all=res.map(r=>{const p=r.position;return {text:r.text.trim(),q:[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft]};});
+    let pick=all;
+    if(!multi&&all.length>1){// 1つずつモード：枠の真ん中に一番近いQRだけ
+      const cen=a=>{const x=a.q.reduce((s,p)=>s+p.x,0)/4,y=a.q.reduce((s,p)=>s+p.y,0)/4;return (x-W/2)**2+(y-H/2)**2;};
+      pick=[all.slice().sort((a,c)=>cen(a)-cen(c))[0]];}
+    return {pick:pick.map(a=>a.text),all};}
   const code=jsQR(ctx.getImageData(0,0,W,H).data,W,H,{inversionAttempts:"dontInvert"});
-  return code&&code.data?[code.data.trim()]:[];}
+  if(!code||!code.data)return {pick:[],all:[]};const L=code.location;
+  return {pick:[code.data.trim()],all:[{text:code.data.trim(),q:[L.topLeftCorner,L.topRightCorner,L.bottomRightCorner,L.bottomLeftCorner]}]};}
+/* 読めたQRに印をつける（緑＝記録ずみ、赤＝名簿にない） */
+const ov=$("#ov"),octx=ov.getContext("2d");let markT=0;
+function sidOf(text){const bar=text.lastIndexOf("|");const t=bar>0?text.slice(bar+1):text;return (t.match(/\d{3,6}/)||[t])[0];}
+function drawMarks(all){const wr=$("#camWrap").getBoundingClientRect();const dpr=window.devicePixelRatio||1;
+  if(ov.width!==Math.round(wr.width*dpr)||ov.height!==Math.round(wr.height*dpr)){ov.width=Math.round(wr.width*dpr);ov.height=Math.round(wr.height*dpr);}
+  const now=Date.now();if(!all.length){if(now-markT>350)octx.clearRect(0,0,ov.width,ov.height);return;}
+  markT=now;octx.clearRect(0,0,ov.width,ov.height);if(!lastMap)return;
+  const vw=video.videoWidth,vh=video.videoHeight,K=Math.max(wr.width/vw,wr.height/vh),ox=(wr.width-vw*K)/2,oy=(wr.height-vh*K)/2;
+  const {b,sc}=lastMap;const it=curItem();const r=it?recs(it.id):{};
+  const toS=p=>[(ox+(b.x+p.x/sc)*K)*dpr,(oy+(b.y+p.y/sc)*K)*dpr];
+  for(const a of all){const sid=sidOf(a.text);const bad=!window.__roster||!window.__roster.has(sid);
+    const col=bad?"rgba(230,60,50,":(r[sid]?"rgba(40,220,120,":"rgba(255,210,40,");
+    octx.beginPath();a.q.forEach((p,i)=>{const [x,y]=toS(p);i?octx.lineTo(x,y):octx.moveTo(x,y);});octx.closePath();
+    octx.fillStyle=col+".35)";octx.fill();octx.lineWidth=3*dpr;octx.strokeStyle=col+"1)";octx.stroke();}}
+/* 読んだ番号を、カメラの上にバナーで一瞬出す */
+function banner(text,sub,kind){const box=$("#banners");const d=document.createElement("div");d.className="bn"+(kind?" "+kind:"");
+  d.textContent=text;if(sub){const sm=document.createElement("small");sm.textContent=sub;d.appendChild(sm);}
+  box.prepend(d);while(box.children.length>4)box.lastChild.remove();
+  setTimeout(()=>d.classList.add("out"),1300);setTimeout(()=>d.remove(),1700);}
 $("#multiMode").addEventListener("change",e=>{$("#frameBox").classList.toggle("multi",e.target.checked);seen.clear();S.multi=e.target.checked;save();});
 $("#multiMode").checked=S.multi!==false;$("#frameBox").classList.toggle("multi",$("#multiMode").checked);
 $("#clearItem").addEventListener("click",()=>{const it=curItem();if(!it)return;
@@ -478,10 +511,10 @@ function onCode(raw){const now=Date.now();
   const sid=(raw.match(/\d{3,6}/)||[raw])[0];handleId(sid);}
 function handleId(sid,manual){const it=curItem();if(!it)return;
   const key=it.id+"|"+sid;if(!manual&&once.has(key))return;once.add(key);
-  if(!S.roster.includes(sid)){beep("bad");flash("dup");showLast(sid,"名簿にない番号");return;}
+  if(!S.roster.includes(sid)){beep("bad");flash("dup");showLast(sid,"名簿にない番号","bad");return;}
   const r=recs(it.id)[sid];
   if(it.mode==="count"){const n=(r?r.p:0)+1;record(sid,n+"回",n);beep("ok");flash("hit");showLast(sid,n+"回目");return;}
-  if(it.mode==="check"){if(r){beep("dup");flash("dup");showLast(sid,"もう記録ずみ");return;}
+  if(it.mode==="check"){if(r){beep("dup");flash("dup");showLast(sid,"もう記録ずみ","dup");return;}
     const s=it.scale[0];record(sid,s.label,s.pts);beep("ok");flash("hit");showLast(sid,s.label+"（"+s.pts+"点）");}
   else{beep("ok");flash("hit");scanPaused=true;openPad(sid,false);}}
 $("#manualBtn").addEventListener("click",()=>{const v=$("#manualId").value.trim();if(!v)return;$("#manualId").value="";handleId(v,true);});
@@ -585,7 +618,7 @@ $("#nav").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)
   if(b.dataset.tab!=="scan")stopCam();renderAll();});
 
 function renderAll(){renderItemSelect();renderStats();renderItemList();renderGrid();renderExport();renderLabelClasses();}
-renderAll();
+syncRoster();renderAll();
 })();
 </script>
 </body>
