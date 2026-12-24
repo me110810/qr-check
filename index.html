@@ -109,7 +109,7 @@ nav button.on{color:var(--accent);font-weight:700}
     <div id="lastSub"></div>
   </div>
   <div class="stat" id="scanStat"></div>
-  <label class="row" style="margin-top:12px;gap:10px;align-items:center;flex-wrap:nowrap"><input type="checkbox" id="multiMode" style="width:22px;height:22px;flex:0 0 auto"><span style="flex:1">まとめて読む（枠を広げて、写ったQRを全部記録）</span></label>
+  <label class="row" style="margin-top:12px;gap:10px;align-items:center;flex-wrap:nowrap"><input type="checkbox" id="multiMode" checked style="width:22px;height:22px;flex:0 0 auto"><span style="flex:1">まとめて読む（枠を広げて、写ったQRを全部記録）</span></label>
   <div class="row" style="margin-top:12px">
     <button id="undoBtn">直前を取り消す</button>
     <button id="stopBtn">カメラを止める</button>
@@ -349,7 +349,7 @@ function renderItemSelect(){const sel=$("#curItem");
   sel.value=S.cur;}
 function groups(){return [...new Set(S.items.map(i=>i.group||"その他"))];}
 function modeName(m){return m==="grade"?"段階":m==="count"?"回数":"提出";}
-$("#curItem").addEventListener("change",e=>{S.cur=e.target.value;save();renderAll();});
+$("#curItem").addEventListener("change",e=>{once.clear();S.cur=e.target.value;save();renderAll();});
 
 let newMode="check";
 $("#modeChips").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;newMode=b.dataset.mode;
@@ -425,7 +425,7 @@ function showLast(sid,sub){$("#last").textContent=sid;$("#lastSub").textContent=
 
 /* ---------- scanner ---------- */
 const video=$("#cam");let stream=null,scanPaused=false,canvas=document.createElement("canvas"),ctx=canvas.getContext("2d",{willReadFrequently:true});
-const seen=new Map();
+const seen=new Map();const once=new Set();// カメラを起動してから、同じ提出物×同じ番号は1回だけ
 /* 高速デコーダ（ZXing / WebAssembly）。使えなければ jsQR に切り替え */
 let zx=null,zxReady=false;
 (function initZX(){try{if(!window.ZXingWASM||!window.__ZXWASM)return;
@@ -435,7 +435,7 @@ let zx=null,zxReady=false;
 async function startCam(){if(!curItem())return toast("先に提出物を追加してね");
   try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},audio:false});
     const tr=stream.getVideoTracks()[0];try{await tr.applyConstraints({advanced:[{focusMode:"continuous"}]});}catch(e){}
-    video.srcObject=stream;await video.play();$("#startBtn").style.display="none";$("#camMsg").textContent="QRを枠に入れてね"+(zxReady?"":"（簡易モード）");beep("none");loop();}
+    once.clear();video.srcObject=stream;await video.play();$("#startBtn").style.display="none";$("#camMsg").textContent="QRを枠に入れてね"+(zxReady?"":"（簡易モード）");beep("none");loop();}
   catch(e){$("#camMsg").textContent="カメラが使えない："+(e&&e.name||e)+"（設定でカメラを許可してね）";}}
 function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}$("#startBtn").style.display="";}
 $("#startBtn").addEventListener("click",startCam);$("#stopBtn").addEventListener("click",stopCam);
@@ -462,7 +462,8 @@ async function decodeFrame(){const vw=video.videoWidth,vh=video.videoHeight;if(!
     return res.map(r=>r.text.trim());}
   const code=jsQR(ctx.getImageData(0,0,W,H).data,W,H,{inversionAttempts:"dontInvert"});
   return code&&code.data?[code.data.trim()]:[];}
-$("#multiMode").addEventListener("change",e=>{$("#frameBox").classList.toggle("multi",e.target.checked);seen.clear();});
+$("#multiMode").addEventListener("change",e=>{$("#frameBox").classList.toggle("multi",e.target.checked);seen.clear();S.multi=e.target.checked;save();});
+$("#multiMode").checked=S.multi!==false;$("#frameBox").classList.toggle("multi",$("#multiMode").checked);
 $("#clearItem").addEventListener("click",()=>{const it=curItem();if(!it)return;
   if(confirm(`「${it.name}」の記録を全部消す？（元に戻せないよ）`)){S.records[it.id]={};S.log=S.log.filter(l=>l.item!==it.id);save();renderAll();toast("消した");}});
 function flash(cls){const f=$("#frameBox");f.classList.add(cls);setTimeout(()=>f.classList.remove(cls),250);}
@@ -475,15 +476,17 @@ function onCode(raw){const now=Date.now();
     if(S.cur!==it.id){S.cur=it.id;save();renderItemSelect();renderStats();toast("提出物を切り替え："+it.name);}
     raw=raw.slice(bar+1);}
   const sid=(raw.match(/\d{3,6}/)||[raw])[0];handleId(sid);}
-function handleId(sid){const it=curItem();if(!it)return;
+function handleId(sid,manual){const it=curItem();if(!it)return;
+  const key=it.id+"|"+sid;if(!manual&&once.has(key))return;once.add(key);
   if(!S.roster.includes(sid)){beep("bad");flash("dup");showLast(sid,"名簿にない番号");return;}
   const r=recs(it.id)[sid];
   if(it.mode==="count"){const n=(r?r.p:0)+1;record(sid,n+"回",n);beep("ok");flash("hit");showLast(sid,n+"回目");return;}
   if(it.mode==="check"){if(r){beep("dup");flash("dup");showLast(sid,"もう記録ずみ");return;}
     const s=it.scale[0];record(sid,s.label,s.pts);beep("ok");flash("hit");showLast(sid,s.label+"（"+s.pts+"点）");}
   else{beep("ok");flash("hit");scanPaused=true;openPad(sid,false);}}
-$("#manualBtn").addEventListener("click",()=>{const v=$("#manualId").value.trim();if(!v)return;$("#manualId").value="";handleId(v);});
+$("#manualBtn").addEventListener("click",()=>{const v=$("#manualId").value.trim();if(!v)return;$("#manualId").value="";handleId(v,true);});
 $("#undoBtn").addEventListener("click",()=>{const l=S.log.pop();if(!l)return toast("取り消すものがないよ");
+  once.delete(l.item+"|"+l.sid);
   if(S.records[l.item]){if(l.prev)S.records[l.item][l.sid]=l.prev;else delete S.records[l.item][l.sid];}save();renderStats();toast(l.sid+" を取り消した");showLast("—","");});
 
 /* ---------- export ---------- */
