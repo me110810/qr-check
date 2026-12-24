@@ -42,7 +42,8 @@ nav button.on{color:var(--accent);font-weight:700}
 /* scanner */
 #camWrap{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:3/4;max-height:62vh;margin:0 auto}
 #cam{width:100%;height:100%;object-fit:cover;display:block}
-#frameBox{position:absolute;inset:7%;border:3px solid rgba(255,255,255,.75);border-radius:14px;pointer-events:none;transition:border-color .1s}
+#frameBox{position:absolute;inset:22% 14%;border:3px solid rgba(255,255,255,.75);border-radius:14px;pointer-events:none;transition:border-color .1s}
+#frameBox.multi{inset:6%}
 #frameBox.hit{border-color:#3ee08f}#frameBox.dup{border-color:#ffcc33}
 #camMsg{position:absolute;left:0;right:0;bottom:0;padding:10px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.7));text-align:center;font-size:14px}
 #startBtn{position:absolute;inset:0;margin:auto;width:70%;height:64px;font-size:18px}
@@ -108,6 +109,7 @@ nav button.on{color:var(--accent);font-weight:700}
     <div id="lastSub"></div>
   </div>
   <div class="stat" id="scanStat"></div>
+  <label class="row" style="margin-top:12px;gap:10px;align-items:center;flex-wrap:nowrap"><input type="checkbox" id="multiMode" style="width:22px;height:22px;flex:0 0 auto"><span style="flex:1">まとめて読む（枠を広げて、写ったQRを全部記録）</span></label>
   <div class="row" style="margin-top:12px">
     <button id="undoBtn">直前を取り消す</button>
     <button id="stopBtn">カメラを止める</button>
@@ -128,6 +130,7 @@ nav button.on{color:var(--accent);font-weight:700}
     <h2>未提出</h2>
     <div id="missing" class="muted"></div>
   </div>
+  <button class="danger" id="clearItem" style="width:100%">この提出物の記録を全部消す</button>
 </section>
 
 <!-- 提出物 -->
@@ -442,16 +445,26 @@ const nextFrame=()=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r();}
 async function loop(){while(stream){await nextFrame();if(!stream)break;
     if(scanPaused||video.readyState<2)continue;
     try{const codes=await decodeFrame();for(const c of codes){if(scanPaused)break;onCode(c);}}catch(e){}}}
+function boxRect(){// 白い枠の範囲を、カメラ映像の座標に直す
+  const vw=video.videoWidth,vh=video.videoHeight,wr=$("#camWrap").getBoundingClientRect(),br=$("#frameBox").getBoundingClientRect();
+  const sc=Math.max(wr.width/vw,wr.height/vh),ox=(wr.width-vw*sc)/2,oy=(wr.height-vh*sc)/2;
+  let x=(br.left-wr.left-ox)/sc,y=(br.top-wr.top-oy)/sc,w=br.width/sc,h=br.height/sc;
+  x=Math.max(0,x);y=Math.max(0,y);w=Math.min(vw-x,w);h=Math.min(vh-y,h);return {x,y,w,h};}
 async function decodeFrame(){const vw=video.videoWidth,vh=video.videoHeight;if(!vw)return [];
-  if(zxReady){// 画面全体を、長い辺960pxに縮めて解析（複数QRも同時に拾う）
-    const sc=Math.min(1,960/Math.max(vw,vh)),W=Math.round(vw*sc),H=Math.round(vh*sc);
-    canvas.width=W;canvas.height=H;ctx.drawImage(video,0,0,vw,vh,0,0,W,H);
-    const res=await zx.readBarcodes(ctx.getImageData(0,0,W,H),{formats:["QRCode"],tryHarder:true,tryRotate:true,tryInvert:false,tryDownscale:true,maxNumberOfSymbols:12});
-    return res.filter(r=>r.isValid&&r.text).map(r=>r.text.trim());}
-  const side=Math.min(vw,vh)*0.8,T=480;canvas.width=T;canvas.height=T;
-  ctx.drawImage(video,(vw-side)/2,(vh-side)/2,side,side,0,0,T,T);
-  const code=jsQR(ctx.getImageData(0,0,T,T).data,T,T,{inversionAttempts:"dontInvert"});
+  const b=boxRect();if(b.w<10||b.h<10)return [];const multi=$("#multiMode").checked;
+  const sc=Math.min(1,(multi?960:640)/Math.max(b.w,b.h)),W=Math.round(b.w*sc),H=Math.round(b.h*sc);
+  canvas.width=W;canvas.height=H;ctx.drawImage(video,b.x,b.y,b.w,b.h,0,0,W,H);
+  if(zxReady){
+    let res=(await zx.readBarcodes(ctx.getImageData(0,0,W,H),{formats:["QRCode"],tryHarder:true,tryRotate:true,tryInvert:false,tryDownscale:true,maxNumberOfSymbols:multi?12:4})).filter(r=>r.isValid&&r.text);
+    if(!multi&&res.length>1){// 1つずつモード：枠の真ん中に一番近いQRだけ
+      const cen=r=>{const p=r.position;const x=(p.topLeft.x+p.topRight.x+p.bottomLeft.x+p.bottomRight.x)/4,y=(p.topLeft.y+p.topRight.y+p.bottomLeft.y+p.bottomRight.y)/4;return (x-W/2)**2+(y-H/2)**2;};
+      res.sort((a,b)=>cen(a)-cen(b));res=[res[0]];}
+    return res.map(r=>r.text.trim());}
+  const code=jsQR(ctx.getImageData(0,0,W,H).data,W,H,{inversionAttempts:"dontInvert"});
   return code&&code.data?[code.data.trim()]:[];}
+$("#multiMode").addEventListener("change",e=>{$("#frameBox").classList.toggle("multi",e.target.checked);seen.clear();});
+$("#clearItem").addEventListener("click",()=>{const it=curItem();if(!it)return;
+  if(confirm(`「${it.name}」の記録を全部消す？（元に戻せないよ）`)){S.records[it.id]={};S.log=S.log.filter(l=>l.item!==it.id);save();renderAll();toast("消した");}});
 function flash(cls){const f=$("#frameBox");f.classList.add(cls);setTimeout(()=>f.classList.remove(cls),250);}
 function onCode(raw){const now=Date.now();
   if(now-(seen.get(raw)||0)<3000){seen.set(raw,now);return;}seen.set(raw,now);
