@@ -764,7 +764,7 @@ var ARCH=window.__ARCH||{KEY:"qrSubmitCheck.archive",
   async save(name,data){const a=this.all();a[name]=data;localStorage.setItem(this.KEY,JSON.stringify(a));},
   async load(name){return this.all()[name]||null;},
   async remove(name){const a=this.all();delete a[name];localStorage.setItem(this.KEY,JSON.stringify(a));}};
-function fiscalName(){const d=new Date();return (d.getMonth()+1>=4?d.getFullYear():d.getFullYear()-1)+"年度";}
+function fiscalName(){const d=new Date();const y=d.getMonth()+1>=4?d.getFullYear():d.getFullYear()-1;return "令和"+(y-2018)+"年度";}
 async function renderArch(){const box=$("#archList");if(!box)return;let l=[];try{l=await ARCH.list();}catch(e){box.textContent="読み込めなかった";return;}
   if(!l.length){box.textContent="まだないよ。";return;}
   box.innerHTML=l.map(a=>`<div class="item"><div><b>${esc(a.name)}</b><div class="muted">${a.at?new Date(a.at).toLocaleDateString("ja-JP"):""}にとっておいた</div></div>
