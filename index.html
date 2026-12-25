@@ -271,7 +271,13 @@ nav button.on{color:var(--accent);font-weight:700}
   </div>
   <div class="card">
     <h2>名簿（整理番号）</h2>
-    <p class="muted">1行に1つ。成績ファイルの並び順と同じにしておくと、そのまま貼れる。</p>
+    <p class="muted">整理番号は「学年・組・番号」の4桁（1年2組3番＝1203）。学年ごとに、クラスごとの人数を入れて作れるよ。ほかの学年の番号はそのまま残る。</p>
+    <div class="row">
+      <div style="flex:0 0 6em"><label class="muted" for="rbGrade">学年</label><select id="rbGrade"><option>1</option><option>2</option><option>3</option></select></div>
+      <div><label class="muted" for="rbSizes">各クラスの人数（1組から順に、カンマ区切り）</label><input type="text" id="rbSizes" inputmode="numeric" placeholder="例：31,30,30,31"></div>
+    </div>
+    <div class="row" style="margin-top:8px"><button id="rbMake">この学年の名簿を作る</button><button id="rbClear" class="danger">この学年を名簿から外す</button></div>
+    <p class="muted" style="margin-top:12px">直接書きかえることもできる（1行に1つ）。並び順は成績ファイルと同じにしておくと、そのまま貼れる。</p>
     <textarea id="roster" rows="6"></textarea>
     <div class="row" style="margin-top:8px"><button id="saveRoster" class="primary">名簿を保存</button></div>
   </div>
@@ -409,8 +415,10 @@ function curGroup(){return S.cur&&S.cur.startsWith("G:")?S.cur.slice(2):null;}
 function groupItems(g){return S.items.filter(i=>i.group===g&&i.mode==="check");}
 function recs(id){return S.records[id]||(S.records[id]={});}
 const classOf=id=>String(id).slice(0,2);
+const clsName=c=>/^\d\d$/.test(c)?c[0]+"年"+c[1]+"組":c+"組";
 function classes(){return [...new Set(S.roster.map(classOf))];}
 
+function askOk(m){return Promise.resolve(confirm(m));}
 let toastT;function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("on");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("on"),1600);}
 
 /* ---------- sound ---------- */
@@ -422,9 +430,10 @@ let ac;function beep(kind){try{ac=ac||new (window.AudioContext||window.webkitAud
   if(navigator.vibrate)navigator.vibrate(kind==="ok"?40:[60,40,60]);}
 
 /* ---------- record ---------- */
-function recordFor(it,sid,label,pts){const prev=recs(it.id)[sid]||null;
+function autoTerm(it){if(it&&!it.term&&it.mode!=="count"&&!Object.keys(recs(it.id)).length){it.term=nowTerm();}}
+function recordFor(it,sid,label,pts){autoTerm(it);const prev=recs(it.id)[sid]||null;
   recs(it.id)[sid]={g:label,p:pts,t:Date.now()};S.log.push({item:it.id,sid,prev});if(S.log.length>200)S.log.shift();}
-function record(sid,label,pts){const it=curItem();if(!it)return;
+function record(sid,label,pts){const it=curItem();if(!it)return;autoTerm(it);
   const prev=recs(it.id)[sid]||null;
   recs(it.id)[sid]={g:label,p:pts,t:Date.now()};S.log.push({item:it.id,sid,prev});if(S.log.length>200)S.log.shift();
   save();renderStats();}
@@ -540,7 +549,7 @@ function missItems(term){return S.items.filter(i=>i.mode!=="count"&&Object.keys(
 function missData(){const term=$("#missTerm").value,cls=$("#missClass").value;const its=missItems(term);
   const ids=S.roster.filter(id=>!cls||classOf(id)===cls);
   return {its,rows:ids.map(id=>({id,miss:its.filter(i=>!recs(i.id)[id]).map(i=>i.name)}))};}
-function renderMissClass(){const sel=$("#missClass");const v=sel.value;sel.innerHTML='<option value="">全クラス</option>'+classes().map(c=>`<option value="${esc(c)}">${esc(c)}組</option>`).join("");sel.value=v;if(!sel.value)sel.value="";}
+function renderMissClass(){const sel=$("#missClass");const v=sel.value;sel.innerHTML='<option value="">全クラス</option>'+classes().map(c=>`<option value="${esc(c)}">${esc(clsName(c))}</option>`).join("");sel.value=v;if(!sel.value)sel.value="";}
 $("#missShow").addEventListener("click",()=>{const {its,rows}=missData();const out=$("#missOut");
   if(!its.length){out.innerHTML='<p class="muted">この期間に集めた提出物がまだないよ（提出物の「学期」も確認してね）。</p>';return;}
   const n=rows.filter(r=>r.miss.length).length;
@@ -553,7 +562,7 @@ $("#missXlsx").addEventListener("click",()=>{if(!window.XLSX)return toast("Excel
   cls.forEach(c=>{const ids=S.roster.filter(id=>classOf(id)===c);
     const aoa=[["整理番号","未提出の数","未提出の提出物"].concat(its.map(i=>i.name))];
     ids.forEach(id=>{const miss=its.filter(i=>!recs(i.id)[id]);aoa.push([+id||id,miss.length,miss.map(i=>i.name).join("、")].concat(its.map(i=>recs(i.id)[id]?"○":"×")));});
-    const ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=[{wch:9},{wch:10},{wch:60}].concat(its.map(()=>({wch:6})));XLSX.utils.book_append_sheet(wb,ws,(c+"組").slice(0,31));});
+    const ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=[{wch:9},{wch:10},{wch:60}].concat(its.map(()=>({wch:6})));XLSX.utils.book_append_sheet(wb,ws,clsName(c).slice(0,31));});
   const tn={"1":"1学期","2":"2学期","3":"3学期","all":"1年間"}[term];
   download("未提出リスト_"+tn+".xlsx",XLSX.write(wb,{bookType:"xlsx",type:"array"}),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");});
 
@@ -567,7 +576,7 @@ function renderStats(){$("#scanStat").innerHTML=statHTML();$("#listStat").innerH
 /* ---------- list ---------- */
 let listClass=null;
 function renderGrid(){const it=curItem();const cls=classes();if(!listClass||!cls.includes(listClass))listClass=cls[0];
-  $("#classChips").innerHTML=cls.map(c=>`<button class="chip ${c===listClass?"on":""}" data-c="${esc(c)}">${esc(c)}組</button>`).join("");
+  $("#classChips").innerHTML=cls.map(c=>`<button class="chip ${c===listClass?"on":""}" data-c="${esc(c)}">${esc(clsName(c))}</button>`).join("");
   if(!it){$("#grid").innerHTML="";$("#missing").textContent="";return;}
   const r=recs(it.id);const ids=S.roster.filter(id=>classOf(id)===listClass);
   $("#grid").innerHTML=ids.map(id=>{const x=r[id];return `<button class="cell ${x?"done":"none"}" data-id="${esc(id)}"><b>${esc(id.slice(-2))}</b>${x?esc(x.g):"—"}</button>`;}).join("");
@@ -738,6 +747,15 @@ $("#dlXlsx").addEventListener("click",()=>{if(!window.XLSX)return toast("Excel�
   const d=new Date(),ymd=d.getFullYear()+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0");
   const out=XLSX.write(wb,{bookType:"xlsx",type:"array"});
   download("提出物チェック_"+ymd+".xlsx",out,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");toast("Excelを作った");});
+function rosterSortKey(id){return String(id).padStart(6,"0");}
+$("#rbMake").addEventListener("click",async()=>{const g=$("#rbGrade").value;const sizes=$("#rbSizes").value.split(/[,、\s]+/).map(x=>parseInt(x,10)).filter(n=>n>0);
+  if(!sizes.length)return toast("クラスごとの人数を「31,30,30」の形で入れてね");if(sizes.length>9||sizes.some(n=>n>99))return toast("9クラス・99人までやで");
+  const ids=[];sizes.forEach((n,ci)=>{for(let k=1;k<=n;k++)ids.push(g+(ci+1)+String(k).padStart(2,"0"));});
+  const others=S.roster.filter(id=>String(id)[0]!==g);
+  if(!(await askOk(g+"年の名簿を "+ids.length+"人分（"+sizes.length+"クラス）で作り直す？\nほかの学年の番号はそのまま。")))return;
+  S.roster=[...others,...ids].sort((a,b)=>rosterSortKey(a)<rosterSortKey(b)?-1:1);save();renderAll();toast(g+"年の名簿を作った（"+ids.length+"人）");});
+$("#rbClear").addEventListener("click",async()=>{const g=$("#rbGrade").value;const n=S.roster.filter(id=>String(id)[0]===g).length;if(!n)return toast(g+"年の番号は名簿にないよ");
+  if(!(await askOk(g+"年の番号 "+n+"人分を名簿から外す？（記録は消えないよ）")))return;S.roster=S.roster.filter(id=>String(id)[0]!==g);save();renderAll();toast("外した");});
 $("#saveRoster").addEventListener("click",()=>{const a=$("#roster").value.split(/\s+/).map(s=>s.trim()).filter(Boolean);if(!a.length)return toast("空っぽやで");S.roster=[...new Set(a)];save();toast("名簿を保存した（"+S.roster.length+"人）");renderAll();});
 $("#backup").addEventListener("click",()=>{const d=new Date();download(`QR提出チェック_${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}${String(d.getDate()).padStart(2,"0")}.json`,JSON.stringify(S),"application/json");});
 $("#restoreBtn").addEventListener("click",()=>$("#restoreFile").click());
@@ -785,7 +803,7 @@ $("#stampBtn").addEventListener("click",async()=>{const f=$("#stampFile").files[
   catch(e){toast("PDFを作れなかった："+(e&&e.message||e));}
   btn.disabled=false;btn.textContent="QR入りPDFを作る";});
 function renderLabelClasses(){renderLabelItems();renderStampItems();const cls=classes();if(!labelCls.size)cls.forEach(c=>labelCls.add(c));
-  $("#labelClasses").innerHTML=cls.map(c=>`<button class="chip ${labelCls.has(c)?"on":""}" data-c="${esc(c)}">${esc(c)}組</button>`).join("");}
+  $("#labelClasses").innerHTML=cls.map(c=>`<button class="chip ${labelCls.has(c)?"on":""}" data-c="${esc(c)}">${esc(clsName(c))}</button>`).join("");}
 $("#labelClasses").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const c=b.dataset.c;labelCls.has(c)?labelCls.delete(c):labelCls.add(c);renderLabelClasses();});
 const qrCache={};
 function qrSvg(text){if(qrCache[text])return qrCache[text];const q=qrcode(0,"M");q.addData(text);q.make();
