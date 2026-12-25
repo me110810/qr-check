@@ -145,12 +145,14 @@ nav button.on{color:var(--accent);font-weight:700}
 <section id="tab-items">
   <div class="card">
     <h2>提出物を追加</h2>
-    <input type="text" id="newName" placeholder="例：ワーク 2期末 / テスト直し 2中間">
+    <input type="text" id="newName" placeholder="例：ノート 2期末 / 実験レポート③">
     <div class="chips" id="modeChips">
       <button class="chip on" data-mode="check">提出だけ（連続読み取り）</button>
       <button class="chip" data-mode="grade">段階をつける</button>
       <button class="chip" data-mode="count">回数を数える</button>
     </div>
+    <div class="row"><div><label class="muted" for="newTerm">学期</label>
+      <select id="newTerm"><option value="1">1学期</option><option value="2">2学期</option><option value="3">3学期</option><option value="">通年・未設定</option></select></div></div>
     <label class="muted" for="newGroup">区分</label>
     <input type="text" id="newGroup" list="groupList" placeholder="例：カラープリント">
     <datalist id="groupList"></datalist>
@@ -165,9 +167,14 @@ nav button.on{color:var(--accent);font-weight:700}
     <button class="primary" id="addItem" style="width:100%">追加する</button>
   </div>
   <div class="card">
-    <h2>カラープリントをすぐ追加</h2>
-    <p class="muted">「カラープリント①②…」と番号が自動でつく。点数はあとで「点数」ボタンで変えられるよ。</p>
-    <div class="row"><input type="text" id="cpScale" value="提出=5"><button class="primary" id="addCP" style="flex:0 0 auto">＋カラープリント</button></div>
+    <h2>すぐ追加（番号が自動でつく）</h2>
+    <p class="muted">「週末課題①②…」のように番号が自動でつく。学期はいまの時期で入るよ。点数はあとで「点数」ボタンで変えられる。</p>
+    <div class="chips" id="quickKinds">
+      <button class="chip on" data-g="ワーク（週末課題）" data-n="週末課題" data-s="○=1">ワーク週末課題</button>
+      <button class="chip" data-g="カラープリント" data-n="カラープリント" data-s="提出=5">カラープリント</button>
+      <button class="chip" data-g="ワークシート" data-n="WS" data-s="提出=2">ワークシート</button>
+    </div>
+    <div class="row"><input type="text" id="cpScale" value="○=1"><button class="primary" id="addCP" style="flex:0 0 auto">＋追加</button></div>
   </div>
   <div class="card"><h2>提出物の一覧</h2><div id="itemList"></div></div>
 </section>
@@ -237,6 +244,16 @@ nav button.on{color:var(--accent);font-weight:700}
 
 <!-- 書き出し・設定 -->
 <section id="tab-export">
+  <div class="card">
+    <h2>三者懇談用：未提出リスト</h2>
+    <p class="muted">生徒ごとに、まだ出せていない提出物を一覧にするよ。誰も出していない提出物（まだ集めていないもの）と回数の提出物は入れない。</p>
+    <div class="row">
+      <div><label class="muted" for="missTerm">期間</label><select id="missTerm"><option value="1">1学期</option><option value="2">2学期</option><option value="3">3学期</option><option value="all">1年間（通年の提出物も入れる）</option></select></div>
+      <div><label class="muted" for="missClass">クラス</label><select id="missClass"></select></div>
+    </div>
+    <div class="row" style="margin-top:8px"><button class="primary" id="missShow">画面で見る</button><button id="missXlsx">Excelで保存</button><button id="missCopy">コピー</button></div>
+    <div id="missOut" style="margin-top:10px"></div>
+  </div>
   <div class="card">
     <h2>成績ファイルに貼る</h2>
     <p class="muted">選んだ提出物を、整理番号順・提出物ごとに1列で並べるよ。未提出は0。</p>
@@ -349,16 +366,32 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 function defaultRoster(){const a=[];for(let c=1;c<=4;c++)for(let n=1;n<=30;n++)a.push("1"+c+String(n).padStart(2,"0"));return a;}
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.items)return s;}catch(e){}
   return {roster:defaultRoster(),items:[],records:{},cur:null,hook:"",log:[]};}
+const TESTS=["1中間","1期末","2中間","2期末","学年末"];
 const SEED=[
   ["基礎をきずく",Array.from({length:18},(_,i)=>"基礎をきずく "+(i+1)),"check","提出=2"],
-  ["ノート",["1中間","1期末","2中間","2期末","学年末"].map(x=>"ノート "+x),"grade","A+=8 A=5 B=3 C=1"],
-  ["ワーク",["週末①","1期末","1学期週末","2初化学","2中間","2期末","3初天体","最終"].map(x=>"ワーク "+x),"grade","A+=8 A=5 B=3 C=1"],
-  ["テスト直し",["進級","1中間","1期末","2確認","2中間","2実力","2期末","3確認","学年末"].map(x=>"テスト直し "+x),"grade","○=5 △=3"],
+  ["ノート",TESTS.map(x=>"ノート "+x),"grade","A+=8 A=5 B=3 C=1"],
+  ["ワーク（テスト前）",TESTS.map(x=>"ワーク "+x),"grade","A+=8 A=5 B=3 C=1"],
+  ["ワーク（週末課題）",[],"check","○=1"],
+  ["テスト直し",TESTS.map(x=>"テスト直し "+x),"grade","○=5 △=3"],
+  ["カラープリント",[],"check","提出=5"],
   ["自主レポート",["自主レポート"],"count","回=1"]];
+const OLD_SEED=["ワーク 週末①","ワーク 1学期週末","ワーク 2初化学","ワーク 3初天体","ワーク 最終","テスト直し 進級","テスト直し 2確認","テスト直し 2実力","テスト直し 3確認"];
+function termOf(name){return /1中間|1期末/.test(name)?"1":/2中間|2期末/.test(name)?"2":/学年末/.test(name)?"3":"";}
+function nowTerm(){const m=new Date().getMonth()+1;return m>=4&&m<=8?"1":m>=9&&m<=12?"2":"3";}
+function migrate(){if((S.seedV||0)>=2)return false;let k=0;
+  const hasRec=i=>Object.keys(S.records[i.id]||{}).length>0;
+  S.items=S.items.filter(i=>!(OLD_SEED.includes(i.name)&&!hasRec(i)));
+  S.items.forEach(i=>{if(/^ワーク (1中間|1期末|2中間|2期末|学年末)$/.test(i.name)&&i.group==="ワーク")i.group="ワーク（テスト前）";});
+  SEED.forEach(([g,names,mode,sc])=>names.forEach(n=>{if(!S.items.some(i=>i.name===n))
+    S.items.push({id:"s"+(k++).toString(36)+Date.now().toString(36),group:g,name:n,mode,scale:parseScale(sc),term:termOf(n)});}));
+  S.items.forEach(i=>{if(!i.group)i.group="その他";if(i.term===undefined)i.term=termOf(i.name);});
+  // 並び：最初から入っている区分の順 → それ以外
+  const order=SEED.map(x=>x[0]);const seedNames=SEED.flatMap(x=>x[1]);
+  S.items.sort((a,b)=>{const ga=order.indexOf(a.group),gb=order.indexOf(b.group);const A=ga<0?99:ga,B=gb<0?99:gb;if(A!==B)return A-B;
+    const na=seedNames.indexOf(a.name),nb=seedNames.indexOf(b.name);return (na<0?999:na)-(nb<0?999:nb);});
+  S.seedV=2;S.seeded=1;if(!item(S.cur))S.cur=null;return true;}
 let S=load();
-if(!S.seeded){let k=0;SEED.forEach(([g,names,mode,sc])=>names.forEach(n=>{if(!S.items.some(i=>i.name===n))
-  S.items.push({id:"s"+(k++).toString(36)+Date.now().toString(36),group:g,name:n,mode,scale:parseScale(sc)});}));
-  S.items.forEach(i=>{if(!i.group)i.group="その他";});S.seeded=1;save();}
+if(migrate())save();
 function syncRoster(){window.__roster=new Set(S.roster);}
 function persist(){syncRoster();try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast("保存できなかった（容量かプライベートモード）");}}
 function save(){persist();if(typeof scheduleFlush==="function")scheduleFlush();}
@@ -366,6 +399,8 @@ function save(){persist();if(typeof scheduleFlush==="function")scheduleFlush();}
 function parseScale(str){const out=[];String(str).trim().split(/[\s,、]+/).forEach(t=>{const m=t.match(/^(.+?)[=＝:](-?\d+(?:\.\d+)?)$/);if(m)out.push({label:m[1],pts:+m[2]});});return out;}
 function item(id){return S.items.find(i=>i.id===id);}
 function curItem(){return item(S.cur);}
+function curGroup(){return S.cur&&S.cur.startsWith("G:")?S.cur.slice(2):null;}
+function groupItems(g){return S.items.filter(i=>i.group===g&&i.mode==="check");}
 function recs(id){return S.records[id]||(S.records[id]={});}
 const classOf=id=>String(id).slice(0,2);
 function classes(){return [...new Set(S.roster.map(classOf))];}
@@ -381,6 +416,8 @@ let ac;function beep(kind){try{ac=ac||new (window.AudioContext||window.webkitAud
   if(navigator.vibrate)navigator.vibrate(kind==="ok"?40:[60,40,60]);}
 
 /* ---------- record ---------- */
+function recordFor(it,sid,label,pts){const prev=recs(it.id)[sid]||null;
+  recs(it.id)[sid]={g:label,p:pts,t:Date.now()};S.log.push({item:it.id,sid,prev});if(S.log.length>200)S.log.shift();}
 function record(sid,label,pts){const it=curItem();if(!it)return;
   const prev=recs(it.id)[sid]||null;
   recs(it.id)[sid]={g:label,p:pts,t:Date.now()};S.log.push({item:it.id,sid,prev});if(S.log.length>200)S.log.shift();
@@ -449,8 +486,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)scheduleFl
 /* ---------- header / items ---------- */
 function renderItemSelect(){const sel=$("#curItem");
   if(!S.items.length){sel.innerHTML='<option value="">（まず「提出物」タブで追加してね）</option>';return;}
-  if(!item(S.cur))S.cur=S.items[S.items.length-1].id;
-  sel.innerHTML=groups().map(g=>`<optgroup label="${esc(g)}">${S.items.filter(i=>i.group===g).map(i=>`<option value="${esc(i.id)}">${esc(i.name)}（${modeName(i.mode)}）</option>`).join("")}</optgroup>`).join("");
+  if(!item(S.cur)&&!(curGroup()&&groupItems(curGroup()).length>1))S.cur=S.items[S.items.length-1].id;
+  const multi=groups().filter(g=>groupItems(g).length>1);
+  sel.innerHTML=(multi.length?`<optgroup label="まとめて記録（1回読んで、出したものを選ぶ）">${multi.map(g=>`<option value="G:${esc(g)}">${esc(g)}（まとめて）</option>`).join("")}</optgroup>`:"")+groups().map(g=>`<optgroup label="${esc(g)}">${S.items.filter(i=>i.group===g).map(i=>`<option value="${esc(i.id)}">${esc(i.name)}（${modeName(i.mode)}）</option>`).join("")}</optgroup>`).join("");
   sel.value=S.cur;}
 function groups(){return [...new Set(S.items.map(i=>i.group||"その他"))];}
 function modeName(m){return m==="grade"?"段階":m==="count"?"回数":"提出";}
@@ -465,25 +503,53 @@ $("#addItem").addEventListener("click",()=>{const name=$("#newName").value.trim(
   if(!name)return toast("名前を入れてね");if(!sc.length)return toast("点数のつけ方を「A=5」の形で入れてね");
   if(S.items.some(i=>i.name===name))return toast("同じ名前の提出物がもうあるよ");
   const mode=newMode;const group=$("#newGroup").value.trim()||"その他";
-  const it={id:"i"+Date.now().toString(36),group,name,mode,scale:mode==="grade"?sc:[sc[0]]};
+  const it={id:"i"+Date.now().toString(36),group,name,mode,scale:mode==="grade"?sc:[sc[0]],term:$("#newTerm").value};
   S.items.push(it);S.cur=it.id;save();$("#newName").value="";toast("追加した："+name);renderAll();});
 
 function renderItemList(){const box=$("#itemList");
   $("#groupList").innerHTML=groups().map(g=>`<option value="${esc(g)}">`).join("");
   if(!S.items.length){box.innerHTML='<p class="muted">まだないよ。</p>';return;}
   box.innerHTML=groups().map(g=>`<details ${g===(curItem()||{}).group?"open":""}><summary style="padding:10px 0;font-weight:700;cursor:pointer">${esc(g)}（${S.items.filter(i=>i.group===g).length}）</summary>`+S.items.filter(i=>i.group===g).map(i=>{const n=Object.keys(recs(i.id)).length;
-    return `<div class="item"><div><div><b>${esc(i.name)}</b> <span class="tag">${modeName(i.mode)}</span></div>
+    return `<div class="item"><div><div><b>${esc(i.name)}</b> <span class="tag">${modeName(i.mode)}</span> <span class="tag">${i.term?esc(i.term)+"学期":"通年"}</span></div>
     <div class="muted">${i.mode==="count"?"1枚ごとに数える":esc(i.scale.map(s=>s.label+"="+s.pts).join(" "))}　記録 ${n}人</div></div>
-    <div class="row" style="flex:0 0 auto"><button data-act="ren" data-id="${esc(i.id)}">名前</button>${i.mode==="count"?"":`<button data-act="pts" data-id="${esc(i.id)}">点数</button>`}<button class="danger" data-act="del" data-id="${esc(i.id)}">削除</button></div></div>`;}).join("")+`</details>`).join("");}
-$("#addCP").addEventListener("click",()=>{const sc=parseScale($("#cpScale").value);if(!sc.length)return toast("「提出=5」の形で入れてね");
-  const circ="①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚";let k=1;while(S.items.some(i=>i.name==="カラープリント"+(circ[k-1]||k)))k++;
-  const name="カラープリント"+(circ[k-1]||k);const it={id:"i"+Date.now().toString(36),group:"カラープリント",name,mode:sc.length>1?"grade":"check",scale:sc.length>1?sc:[sc[0]]};
-  S.items.push(it);S.cur=it.id;save();toast("追加した："+name);renderAll();});
+    <div class="row" style="flex:0 0 auto"><button data-act="ren" data-id="${esc(i.id)}">名前</button><button data-act="term" data-id="${esc(i.id)}">学期</button>${i.mode==="count"?"":`<button data-act="pts" data-id="${esc(i.id)}">点数</button>`}<button class="danger" data-act="del" data-id="${esc(i.id)}">削除</button></div></div>`;}).join("")+`</details>`).join("");}
+let quick=null;
+$("#quickKinds").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;[...$("#quickKinds").children].forEach(c=>c.classList.toggle("on",c===b));$("#cpScale").value=b.dataset.s;});
+$("#addCP").addEventListener("click",()=>{const kb=$("#quickKinds .on");const sc=parseScale($("#cpScale").value);if(!sc.length)return toast("「提出=5」の形で入れてね");
+  const g=kb.dataset.g,base=kb.dataset.n;
+  const circ="①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿";let k=1;while(S.items.some(i=>i.name===base+(circ[k-1]||k)))k++;
+  const name=base+(circ[k-1]||k);const it={id:"i"+Date.now().toString(36),group:g,name,mode:sc.length>1?"grade":"check",scale:sc.length>1?sc:[sc[0]],term:nowTerm()};
+  // 同じ区分の最後に入れる
+  let at=-1;S.items.forEach((x,i)=>{if(x.group===g)at=i;});if(at<0)S.items.push(it);else S.items.splice(at+1,0,it);
+  S.cur=it.id;save();toast("追加した："+name);renderAll();});
 $("#itemList").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const it=item(b.dataset.id);if(!it)return;
+  if(b.dataset.act==="term"){const nx={"1":"2","2":"3","3":"","":"1"};it.term=nx[it.term||""];save();renderAll();toast(it.name+"："+(it.term?it.term+"学期":"通年"));return;}
   if(b.dataset.act==="ren"){const v=prompt("新しい名前",it.name);if(v&&v.trim()){it.name=v.trim();save();renderAll();}}
   if(b.dataset.act==="pts"){const v=prompt("点数のつけ方（例：提出=5 ／ A+=8 A=5 B=3 C=1 ／ ○=5 △=3）",it.scale.map(s=>s.label+"="+s.pts).join(" "));
     if(v!=null){const sc=parseScale(v);if(!sc.length)return toast("「A=5」の形で入れてね");it.scale=sc;it.mode=sc.length>1?"grade":"check";save();renderAll();toast("点数を変えた（これまでの記録はそのまま）");}}
   if(b.dataset.act==="del"){if(confirm(`「${it.name}」と記録を消す？`)){S.items=S.items.filter(x=>x!==it);delete S.records[it.id];if(S.cur===it.id)S.cur=null;save();renderAll();}}});
+
+/* ---------- 三者懇談用：未提出リスト ---------- */
+function missItems(term){return S.items.filter(i=>i.mode!=="count"&&Object.keys(recs(i.id)).length>0&&(term==="all"||i.term===term));}
+function missData(){const term=$("#missTerm").value,cls=$("#missClass").value;const its=missItems(term);
+  const ids=S.roster.filter(id=>!cls||classOf(id)===cls);
+  return {its,rows:ids.map(id=>({id,miss:its.filter(i=>!recs(i.id)[id]).map(i=>i.name)}))};}
+function renderMissClass(){const sel=$("#missClass");const v=sel.value;sel.innerHTML='<option value="">全クラス</option>'+classes().map(c=>`<option value="${esc(c)}">${esc(c)}組</option>`).join("");sel.value=v;if(!sel.value)sel.value="";}
+$("#missShow").addEventListener("click",()=>{const {its,rows}=missData();const out=$("#missOut");
+  if(!its.length){out.innerHTML='<p class="muted">この期間に集めた提出物がまだないよ（提出物の「学期」も確認してね）。</p>';return;}
+  const n=rows.filter(r=>r.miss.length).length;
+  out.innerHTML=`<p class="muted">対象の提出物 ${its.length}件／未提出がある人 ${n}人</p>`+rows.map(r=>`<div class="item" style="align-items:flex-start"><b style="flex:0 0 3.2em">${esc(r.id)}</b><div style="flex:1">${r.miss.length?`<span style="color:var(--warn);font-weight:700">${r.miss.length}件</span>　${esc(r.miss.join("、"))}`:'<span class="muted">全部出せてる</span>'}</div></div>`).join("");});
+$("#missCopy").addEventListener("click",()=>{const {its,rows}=missData();if(!its.length)return toast("この期間に集めた提出物がまだないよ");
+  copy(rows.map(r=>r.id+"\t"+r.miss.length+"\t"+r.miss.join("、")).join("\n"));});
+$("#missXlsx").addEventListener("click",()=>{if(!window.XLSX)return toast("Excelの機能が読み込めなかった");const term=$("#missTerm").value;const its=missItems(term);
+  if(!its.length)return toast("この期間に集めた提出物がまだないよ");
+  const wb=XLSX.utils.book_new();const cls=$("#missClass").value?[$("#missClass").value]:classes();
+  cls.forEach(c=>{const ids=S.roster.filter(id=>classOf(id)===c);
+    const aoa=[["整理番号","未提出の数","未提出の提出物"].concat(its.map(i=>i.name))];
+    ids.forEach(id=>{const miss=its.filter(i=>!recs(i.id)[id]);aoa.push([+id||id,miss.length,miss.map(i=>i.name).join("、")].concat(its.map(i=>recs(i.id)[id]?"○":"×")));});
+    const ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=[{wch:9},{wch:10},{wch:60}].concat(its.map(()=>({wch:6})));XLSX.utils.book_append_sheet(wb,ws,(c+"組").slice(0,31));});
+  const tn={"1":"1学期","2":"2学期","3":"3学期","all":"1年間"}[term];
+  download("未提出リスト_"+tn+".xlsx",XLSX.write(wb,{bookType:"xlsx",type:"array"}),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");});
 
 /* ---------- stats ---------- */
 function statHTML(){const it=curItem();if(!it)return "";const r=recs(it.id);const done=S.roster.filter(id=>r[id]).length;
@@ -526,6 +592,18 @@ function openPad(sid,fromList){const it=curItem();const r=recs(it.id)[sid];
 $("#gpBtns").addEventListener("click",e=>{const b=e.target.closest("button");if(b&&padResolve)padResolve(/^\d+$/.test(b.dataset.i)?+b.dataset.i:b.dataset.i);});
 $("#gpCancel").addEventListener("click",()=>padResolve&&padResolve(null));
 
+/* まとめて記録：区分の提出物を一覧で出して、出したものを選ぶ */
+function openGroupPad(sid,g){const its=groupItems(g);const sel=new Set();
+  $("#gpId").textContent=sid;$("#gpSub").textContent=g+"：今回出したものを押して「記録する」（✓は出したことがあるもの）";
+  const draw=()=>{$("#gpBtns").innerHTML=`<div style="grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px">${its.map((it,i)=>{const done=!!recs(it.id)[sid];const label=it.name.replace(g,"").replace(/^ワーク |^基礎をきずく /,"").trim()||it.name;
+      return `<button data-i="g${i}" style="font-size:17px;padding:12px 2px;${sel.has(i)?"background:var(--accent);color:var(--accent-ink);border-color:var(--accent);":done?"background:var(--soft);color:var(--sub);":""}">${done&&!sel.has(i)?"✓":""}${esc(label)}</button>`;}).join("")}</div>
+      <button data-i="save" class="primary" style="grid-column:1/-1;font-size:18px;padding:14px 0">記録する（${sel.size}）</button>`;};
+  draw();$("#gradePad").classList.add("on");
+  padResolve=(v)=>{if(typeof v==="string"&&v[0]==="g"){const i=+v.slice(1);sel.has(i)?sel.delete(i):sel.add(i);draw();return;}
+    $("#gradePad").classList.remove("on");padResolve=null;
+    if(v==="save"&&sel.size){const names=[];[...sel].sort((a,b)=>a-b).forEach(i=>{const it=its[i];const sc=it.scale[0];recordFor(it,sid,sc.label,sc.pts);names.push(it.name.replace(/^基礎をきずく /,""));});
+      save();renderStats();showLast(sid,g+" "+names.join("・"));}
+    scanPaused=false;};}
 function showLast(sid,sub,kind){$("#last").textContent=sid;$("#lastSub").textContent=sub||"";if(stream&&sid&&sid!=="—")banner(sid,sub,kind);}
 
 /* ---------- scanner ---------- */
@@ -537,7 +615,7 @@ let zx=null,zxReady=false;
   const bin=Uint8Array.from(atob(window.__ZXWASM),c=>c.charCodeAt(0));
   const p=ZXingWASM.prepareZXingModule({overrides:{wasmBinary:bin.buffer},fireImmediately:true});
   Promise.resolve(p).then(()=>{zx=ZXingWASM;zxReady=true;}).catch(()=>{});}catch(e){}})();
-async function startCam(){if(!curItem())return toast("先に提出物を追加してね");
+async function startCam(){if(!curItem()&&!curGroup())return toast("先に提出物を追加してね");
   try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},audio:false});
     const tr=stream.getVideoTracks()[0];try{await tr.applyConstraints({advanced:[{focusMode:"continuous"}]});}catch(e){}
     once.clear();video.srcObject=stream;await video.play();$("#startBtn").style.display="none";$("#camMsg").textContent="QRを枠に入れてね"+(zxReady?"":"（簡易モード）");beep("none");loop();}
@@ -606,7 +684,11 @@ function onCode(raw){const now=Date.now();
     if(S.cur!==it.id){S.cur=it.id;save();renderItemSelect();renderStats();toast("提出物を切り替え："+it.name);}
     raw=raw.slice(bar+1);}
   const sid=(raw.match(/\d{3,6}/)||[raw])[0];handleId(sid);}
-function handleId(sid,manual){const it=curItem();if(!it)return;
+function handleId(sid,manual){const g=curGroup();
+  if(g){const key="G:"+g+"|"+sid;if(!manual&&once.has(key))return;once.add(key);
+    if(!S.roster.includes(sid)){beep("bad");flash("dup");showLast(sid,"名簿にない番号","bad");return;}
+    beep("ok");flash("hit");scanPaused=true;openGroupPad(sid,g);return;}
+  const it=curItem();if(!it)return;
   const key=it.id+"|"+sid;if(!manual&&once.has(key))return;once.add(key);
   if(!S.roster.includes(sid)){beep("bad");flash("dup");showLast(sid,"名簿にない番号","bad");return;}
   const r=recs(it.id)[sid];
@@ -728,7 +810,8 @@ $("#nav").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)
   document.querySelectorAll("main section").forEach(s=>s.classList.toggle("on",s.id==="tab-"+b.dataset.tab));
   if(b.dataset.tab!=="scan")stopCam();renderAll();});
 
-function renderAll(){renderItemSelect();renderStats();renderItemList();renderGrid();renderExport();renderLabelClasses();}
+function renderAll(){renderMissClass();renderItemSelect();renderStats();renderItemList();renderGrid();renderExport();renderLabelClasses();}
+$("#missTerm").value=nowTerm();$("#newTerm").value=nowTerm();
 syncRoster();renderAll();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist();}catch(e){}
 setSync(SYNC.state);startupSync();setInterval(()=>{if(S.sync&&diffOps().length)scheduleFlush(0);},20000);
