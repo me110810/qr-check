@@ -303,6 +303,14 @@ nav button.on{color:var(--accent);font-weight:700}
     </div>
   </div>
   <div class="card">
+    <h2>年度の切り替え</h2>
+    <p class="muted">今の記録を「前の年度」としてとっておいてから、記録を空にして、提出物の一覧を最初の形に戻すよ。名簿はそのまま残すから、あとで新しい学年・人数で作り直してね。</p>
+    <div class="row"><div><label class="muted" for="yearName">とっておく名前</label><input type="text" id="yearName"></div></div>
+    <button class="danger" id="yearSwitch" style="width:100%;margin-top:8px">年度を切り替える</button>
+    <h2 style="margin-top:16px">前の年度の記録</h2>
+    <div id="archList" class="muted">読み込み中…</div>
+  </div>
+  <div class="card">
     <h2>バックアップ</h2>
     <p class="muted">記録はこのiPhoneのブラウザの中だけにある。ときどき保存しておくと安心。</p>
     <div class="row"><button id="backup">バックアップを保存</button><button id="restoreBtn">復元</button></div>
@@ -735,18 +743,44 @@ $("#copyWithId").addEventListener("click",()=>{const {its,rows}=table(true);if(!
 function download(name,text,type){const b=new Blob([text],{type});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
 $("#dlCsv").addEventListener("click",()=>{const {its,rows}=table(true);if(!its.length)return toast("提出物を選んでね");
   download("提出物チェック.csv","\ufeff"+rows.map(r=>r.map(v=>/[",\n]/.test(v)?'"'+String(v).replace(/"/g,'""')+'"':v).join(",")).join("\n"),"text/csv");});
-$("#dlXlsx").addEventListener("click",()=>{if(!window.XLSX)return toast("Excelの機能が読み込めなかった");
-  if(!S.items.length)return toast("提出物がまだないよ");
-  const wb=XLSX.utils.book_new();const used=new Set();
-  groups().forEach(g=>{const its=S.items.filter(i=>i.group===g);
+function buildWb(items,records,roster){const wb=XLSX.utils.book_new();const used=new Set();
+  [...new Set(items.map(i=>i.group||"その他"))].forEach(g=>{const its=items.filter(i=>(i.group||"その他")===g);
     const aoa=[["整理番号"].concat(its.map(i=>i.name))];
-    S.roster.forEach(id=>aoa.push([/^\d+$/.test(id)?+id:id].concat(its.map(i=>{const r=recs(i.id)[id];return r?r.p:0;}))));
-    const ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=[{wch:9}].concat(its.map(i=>({wch:Math.max(8,i.name.length*2)})));ws["!freeze"]={xSplit:1,ySplit:1};
+    roster.forEach(id=>aoa.push([/^\d+$/.test(id)?+id:id].concat(its.map(i=>{const r=(records[i.id]||{})[id];return r?r.p:0;}))));
+    const ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=[{wch:9}].concat(its.map(i=>({wch:Math.max(8,i.name.length*2)})));
     let name=g.replace(/[\\/?*\[\]:]/g,"").slice(0,31)||"シート";while(used.has(name))name=name.slice(0,29)+"_"+used.size;used.add(name);
     XLSX.utils.book_append_sheet(wb,ws,name);});
+  return XLSX.write(wb,{bookType:"xlsx",type:"array"});}
+$("#dlXlsx").addEventListener("click",()=>{if(!window.XLSX)return toast("Excelの機能が読み込めなかった");
+  if(!S.items.length)return toast("提出物がまだないよ");
   const d=new Date(),ymd=d.getFullYear()+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0");
-  const out=XLSX.write(wb,{bookType:"xlsx",type:"array"});
+  const out=buildWb(S.items,S.records,S.roster);
   download("提出物チェック_"+ymd+".xlsx",out,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");toast("Excelを作った");});
+/* ---------- 年度の切り替え・前の年度 ---------- */
+// ARCH：前の年度の置き場所。この版はブラウザの中（Claude版では差し替える）
+var ARCH=window.__ARCH||{KEY:"qrSubmitCheck.archive",
+  all(){try{return JSON.parse(localStorage.getItem(this.KEY))||{};}catch(e){return {};}},
+  async list(){const a=this.all();return Object.keys(a).map(k=>({name:k,at:a[k].at})).sort((x,y)=>y.at-x.at);},
+  async save(name,data){const a=this.all();a[name]=data;localStorage.setItem(this.KEY,JSON.stringify(a));},
+  async load(name){return this.all()[name]||null;},
+  async remove(name){const a=this.all();delete a[name];localStorage.setItem(this.KEY,JSON.stringify(a));}};
+function fiscalName(){const d=new Date();return (d.getMonth()+1>=4?d.getFullYear():d.getFullYear()-1)+"年度";}
+async function renderArch(){const box=$("#archList");if(!box)return;let l=[];try{l=await ARCH.list();}catch(e){box.textContent="読み込めなかった";return;}
+  if(!l.length){box.textContent="まだないよ。";return;}
+  box.innerHTML=l.map(a=>`<div class="item"><div><b>${esc(a.name)}</b><div class="muted">${a.at?new Date(a.at).toLocaleDateString("ja-JP"):""}にとっておいた</div></div>
+    <div class="row" style="flex:0 0 auto"><button data-arch="xlsx" data-n="${esc(a.name)}">Excelで保存</button><button class="danger" data-arch="del" data-n="${esc(a.name)}">削除</button></div></div>`).join("");}
+$("#archList").addEventListener("click",async e=>{const b=e.target.closest("button[data-arch]");if(!b)return;const n=b.dataset.n;
+  if(b.dataset.arch==="xlsx"){const a=await ARCH.load(n);if(!a)return toast("見つからなかった");if(!window.XLSX)return toast("Excelの機能が読み込めなかった");
+    download("提出物チェック_"+n+".xlsx",buildWb(a.items,a.records,a.roster),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");}
+  if(b.dataset.arch==="del"){if(!(await askOk("「"+n+"」の記録を完全に消す？（元に戻せないよ）")))return;await ARCH.remove(n);renderArch();toast("消した");}});
+$("#yearSwitch").addEventListener("click",async()=>{const name=($("#yearName").value||fiscalName()).trim();
+  const n=Object.values(S.records).reduce((a,r)=>a+Object.keys(r).length,0);
+  if(!(await askOk("今の記録（"+n+"件）を「"+name+"」としてとっておいて、記録を空にする？\n提出物の一覧は最初の形に戻るよ。")))return;
+  const btn=$("#yearSwitch");btn.disabled=true;btn.textContent="とっておいてる…";
+  try{await ARCH.save(name,{at:Date.now(),items:JSON.parse(JSON.stringify(S.items)),records:JSON.parse(JSON.stringify(S.records)),roster:S.roster.slice()});
+    S.records={};S.log=[];S.items=[];S.seedV=0;migrate();S.cur=null;once.clear();save();renderAll();renderArch();toast("切り替えた。名簿を新しく作ってね");}
+  catch(e){toast("とっておけなかった（何も消してないよ）："+(e&&e.message||e));}
+  btn.disabled=false;btn.textContent="年度を切り替える";});
 function rosterSortKey(id){return String(id).padStart(6,"0");}
 $("#rbMake").addEventListener("click",async()=>{const g=$("#rbGrade").value;const sizes=$("#rbSizes").value.split(/[,、\s]+/).map(x=>parseInt(x,10)).filter(n=>n>0);
   if(!sizes.length)return toast("クラスごとの人数を「31,30,30」の形で入れてね");if(sizes.length>9||sizes.some(n=>n>99))return toast("9クラス・99人までやで");
@@ -835,7 +869,7 @@ $("#nav").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)
   if(b.dataset.tab!=="scan")stopCam();renderAll();});
 
 function renderAll(){renderMissClass();renderItemSelect();renderStats();renderItemList();renderGrid();renderExport();renderLabelClasses();}
-$("#missTerm").value=nowTerm();$("#newTerm").value=nowTerm();
+$("#missTerm").value=nowTerm();$("#newTerm").value=nowTerm();$("#yearName").value=fiscalName();renderArch();
 syncRoster();renderAll();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist();}catch(e){}
 setSync(SYNC.state);startupSync();setInterval(()=>{if(S.sync&&diffOps().length)scheduleFlush(0);},20000);
