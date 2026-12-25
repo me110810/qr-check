@@ -220,7 +220,15 @@ nav button.on{color:var(--accent);font-weight:700}
     <div class="row" style="margin-top:8px">
       <div><label class="muted" for="stampPos">QRの位置</label>
         <select id="stampPos"><option value="tr">右上</option><option value="tl">左上</option><option value="br">右下</option><option value="bl">左下</option></select></div>
-      <div><label class="muted" for="stampSize">QRの大きさ mm</label><input type="number" id="stampSize" value="22" min="12" max="60"></div>
+      <div><label class="muted" for="stampSize">QRの大きさ mm</label><input type="number" id="stampSize" value="20" min="12" max="60"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div><label class="muted" for="stampDx">左右の端から mm</label><input type="number" id="stampDx" value="7" min="0" max="80" step="1"></div>
+      <div><label class="muted" for="stampDy">上下の端から mm</label><input type="number" id="stampDy" value="7" min="0" max="80" step="1"></div>
+    </div>
+    <div class="chips" id="stampPreset" style="margin-top:6px">
+      <button class="chip" data-dx="7" data-dy="7">切らない</button>
+      <button class="chip" data-dx="18" data-dy="22">A4を切ってB5ノートに貼る</button>
     </div>
     <p class="muted">対象クラスは、上のQRシートで選んだクラスと同じ。</p>
     <button class="primary" id="stampBtn" style="width:100%">QR入りPDFを作る</button>
@@ -660,6 +668,10 @@ $("#labelItem").addEventListener("change",e=>{const m=e.target.value?"list":"eac
 function renderLabelItems(){const sel=$("#labelItem");const v=sel.value;
   sel.innerHTML='<option value="">番号だけ（共通シール）</option>'+S.items.map(i=>`<option value="${esc(i.id)}">${esc(i.name)}＋番号</option>`).join("");
   if([...sel.options].some(o=>o.value===v))sel.value=v;}
+$("#stampPreset").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;$("#stampDx").value=b.dataset.dx;$("#stampDy").value=b.dataset.dy;
+  [...$("#stampPreset").children].forEach(c=>c.classList.toggle("on",c===b));$("#stampDx").dispatchEvent(new Event("change"));});
+["stampDx","stampDy","stampSize","stampPos"].forEach(k=>$("#"+k).addEventListener("change",()=>{try{localStorage.setItem("qrStamp2",JSON.stringify(["stampDx","stampDy","stampSize","stampPos"].map(x=>$("#"+x).value)));}catch(_){}}));
+try{const v=JSON.parse(localStorage.getItem("qrStamp2"));if(v)["stampDx","stampDy","stampSize","stampPos"].forEach((x,i)=>{if(v[i]!=null)$("#"+x).value=v[i];});}catch(_){}
 function renderStampItems(){const sel=$("#stampItem");const v=sel.value;
   const its=S.items.filter(i=>i.group==="テスト直し").concat(S.items.filter(i=>i.group!=="テスト直し"&&i.mode!=="count"));
   sel.innerHTML=its.map(i=>`<option value="${esc(i.id)}">${esc(i.name)}</option>`).join("");if([...sel.options].some(o=>o.value===v))sel.value=v;}
@@ -670,12 +682,12 @@ $("#stampBtn").addEventListener("click",async()=>{const f=$("#stampFile").files[
   const btn=$("#stampBtn");btn.disabled=true;btn.textContent="作成中…";
   try{const {PDFDocument,rgb,StandardFonts}=PDFLib;const src=await PDFDocument.load(await f.arrayBuffer());
     const out=await PDFDocument.create();const font=await out.embedFont(StandardFonts.HelveticaBold);
-    const mm=v=>v*72/25.4;const size=mm(parseFloat($("#stampSize").value)||22);const pos=$("#stampPos").value;const M=mm(7);
+    const mm=v=>v*72/25.4;const size=mm(parseFloat($("#stampSize").value)||22);const pos=$("#stampPos").value;const MX=mm(parseFloat($("#stampDx").value)||0),MY=mm(parseFloat($("#stampDy").value)||0);
     const idx=src.getPageIndices();
     for(const id of ids){const pages=await out.copyPages(src,idx);pages.forEach(p=>out.addPage(p));
       const pg=pages[0];const {width,height}=pg.getSize();
       const q=qrcode(0,"M");q.addData(it.name+"|"+id);q.make();const n=q.getModuleCount(),quiet=2,cell=size/(n+quiet*2);
-      const th=mm(4);const x0=pos.endsWith("l")?M:width-M-size;const y0=pos.startsWith("t")?height-M-size:M+th;
+      const th=mm(4);const x0=pos.endsWith("l")?MX:width-MX-size;const y0=pos.startsWith("t")?height-MY-size:MY+th;
       pg.drawRectangle({x:x0,y:y0-th,width:size,height:size+th,color:rgb(1,1,1)});
       for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.isDark(r,c))pg.drawRectangle({x:x0+(c+quiet)*cell,y:y0+size-(r+quiet+1)*cell,width:cell+0.05,height:cell+0.05,color:rgb(0,0,0)});
       const tw=font.widthOfTextAtSize(id,mm(3.4));pg.drawText(id,{x:x0+(size-tw)/2,y:y0-th+mm(0.6),size:mm(3.4),font,color:rgb(0,0,0)});}
