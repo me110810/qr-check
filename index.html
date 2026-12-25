@@ -170,11 +170,11 @@ nav button.on{color:var(--accent);font-weight:700}
     <h2>すぐ追加（番号が自動でつく）</h2>
     <p class="muted">「週末課題①②…」のように番号が自動でつく。学期はいまの時期で入るよ。点数はあとで「点数」ボタンで変えられる。</p>
     <div class="chips" id="quickKinds">
-      <button class="chip on" data-g="ワーク（週末課題）" data-n="週末課題" data-s="○=1">ワーク週末課題</button>
+      <button class="chip on" data-g="ワーク（週末課題）" data-n="週末課題" data-s="○=3">ワーク週末課題</button>
       <button class="chip" data-g="カラープリント" data-n="カラープリント" data-s="提出=5">カラープリント</button>
       <button class="chip" data-g="ワークシート" data-n="WS" data-s="提出=2">ワークシート</button>
     </div>
-    <div class="row"><input type="text" id="cpScale" value="○=1"><button class="primary" id="addCP" style="flex:0 0 auto">＋追加</button></div>
+    <div class="row"><input type="text" id="cpScale" value="○=3"><button class="primary" id="addCP" style="flex:0 0 auto">＋追加</button></div>
   </div>
   <div class="card"><h2>提出物の一覧</h2><div id="itemList"></div></div>
 </section>
@@ -383,7 +383,7 @@ function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.items)
 const TESTS=["1中間","1期末","2中間","2期末","学年末"];
 const SEED=[
   ["ワーク（テスト前）",TESTS.map(x=>"ワーク "+x),"grade","A+=8 A=5 B=3 C=1"],
-  ["ワーク（週末課題）",[],"check","○=1"],
+  ["ワーク（週末課題）",[],"check","○=3"],
   ["基礎をきずく",Array.from({length:18},(_,i)=>"基礎をきずく "+(i+1)),"check","提出=2"],
   ["ノート",TESTS.map(x=>"ノート "+x),"grade","A+=8 A=5 B=3 C=1"],
   ["テスト直し",TESTS.map(x=>"テスト直し "+x),"grade","○=5 △=3"],
